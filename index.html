@@ -102,7 +102,7 @@ function writeUrl(){
 const RACE_ID=168191, EVENT={F:173807,H:173808}, TOTAL={F:26.2,H:13.1}, START={F:'7:00 AM',H:'8:30 AM'},WAVES={F:'Waves start at 7:00, 7:05 and 7:10 AM',H:'Waves start every 5 minutes from 8:30 to 8:55 AM'};
 const FS='https://firestore.googleapis.com/v1/projects/store-9dec1/databases/(default)/documents';
 const DEMO=new URLSearchParams(location.search).has('demo');
-const MAX_EST_SEC=45*60;
+const MAX_EST_SEC=90*60;
 
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -207,14 +207,27 @@ function demoScores(){// preview mode: fake progress so the page can be tried be
 }
 
 /* ---------- derived state ---------- */
+const ok=v=>v==null||!isFinite(v)||v<=0||v>=1e6?null:v;// timing uses 10000000 as "no value yet"
+function projection(s){let p=null;try{p=JSON.parse(s.projection||'null')}catch{}return Array.isArray(p)&&p.length>1?p:null}
+function projDist(p,now){
+  if(now<=p[0][1])return p[0][0];
+  for(let i=0;i<p.length-1;i++){const[a,ta]=p[i],[b,tb]=p[i+1];if(now<=tb)return a+(b-a)*(now-ta)/((tb-ta)||1)}
+  return p[p.length-1][0];
+}
 function stateOf(r){
   const s=scores[r.id],tot=TOTAL[r.race];
   if(!s)return{r,s:null,dist:0,est:0,pct:0,fin:false,started:false};
   const dist=Math.min(s.cum_dist_miles||0,tot),fin=s.name==='Finish'||dist>=tot-.01;
+  const now=Date.now()/1000,proj=projection(s),pace=ok(s.cum_pace_sec_mile);
+  const etaFin=ok(s.projected_tod)||(proj?proj[proj.length-1][1]:null);
   let est=dist;
-  if(!fin&&s.cum_pace_sec_mile>0&&s.tod&&!(s.not_moving>0)){const dt=Math.min(Math.max(0,Date.now()/1000-s.tod),MAX_EST_SEC);est=Math.min(tot-.05,dist+dt/s.cum_pace_sec_mile)}
+  if(!fin&&!(s.not_moving>0)&&s.tod&&now-s.tod<MAX_EST_SEC){
+    if(proj)est=projDist(proj,now);
+    else if(pace)est=dist+(now-s.tod)/pace;
+    est=Math.max(dist,Math.min(tot-.05,est));
+  }
   if(fin)est=tot;
-  return{r,s,dist,est,pct:est/tot,fin,started:true};
+  return{r,s,dist,est,pct:est/tot,fin,started:true,pace,etaFin};
 }
 const posOf=st=>{if(!st.started)return null;return pointAt(st.r.race,st.est)||(st.s.lat?[st.s.lat,st.s.lon]:null)};
 
@@ -241,8 +254,8 @@ const matches=r=>(filter==='all'||r.race===filter)&&(!query||r.name.toLowerCase(
 function subline(st){
   if(!st.started)return`Not started · ${st.r.race==='F'?'Full':'Half'} starts ${START[st.r.race]}`;
   const s=st.s;
-  if(st.fin)return`Finished ${hms(s.cum_time_seconds)} · ${hms(s.cum_pace_sec_mile)}/mi`;
-  return`${esc(s.name||'')} ${ago(s.tod)} · ${hms(s.cum_pace_sec_mile)}/mi`;
+  if(st.fin)return`Finished ${hms(ok(s.cum_time_seconds))}${st.pace?` · ${hms(st.pace)}/mi`:''}`;
+  return`${esc(s.name||'')} ${ago(s.tod)}${st.pace?` · ${hms(st.pace)}/mi`:''}${st.etaFin?` · finish ~${clock(st.etaFin)}`:''}`;
 }
 function renderList(states){
   const rows=states.filter(st=>matches(st.r)).sort((a,b)=>(b.fin-a.fin)||(a.fin&&b.fin?a.s.cum_time_seconds-b.s.cum_time_seconds:b.pct-a.pct)||a.r.name.localeCompare(b.r.name));
@@ -268,15 +281,15 @@ function renderCard(st){
   else body=`<div class="big"><b>${st.est.toFixed(1)}</b><span>of ${TOTAL[r.race]} mi${st.fin||st.est===st.dist?'':' (est.)'}</span></div>
     <div class="prog" style="grid-column:auto"><i style="width:${(st.pct*100).toFixed(1)}%;background:${st.fin?'var(--done)':r.race==='F'?'var(--full)':'var(--half)'}"></i></div>
     <div class="stats">
-      ${st.fin?`<div><span>Finish time</span><b>${hms(s.cum_time_seconds)}</b></div>`:`<div><span>Last mat</span><b>${esc(s.name||'–')}</b></div><div><span>Seen</span><b>${clock(s.tod)}</b></div>`}
-      <div><span>Avg pace</span><b>${hms(s.cum_pace_sec_mile)}/mi</b></div>
-      ${st.fin?'':`<div><span>Elapsed at mat</span><b>${hms(s.cum_time_seconds)}</b></div><div><span>Est. finish</span><b>${clock(s.projected_tod)}</b></div>`}
-      ${s.place_overall>0?`<div><span>Place</span><b>${esc(s.place_overall)}</b></div>`:''}
+      ${st.fin?`<div><span>Finish time</span><b>${hms(ok(s.cum_time_seconds))}</b></div>`:`<div><span>Last mat</span><b>${esc(s.name||'–')}</b></div><div><span>Seen</span><b>${clock(s.tod)}</b></div>`}
+      <div><span>Avg pace</span><b>${st.pace?hms(st.pace)+'/mi':'after 1st split'}</b></div>
+      ${st.fin?'':`<div><span>Elapsed at mat</span><b>${hms(ok(s.cum_time_seconds))}</b></div><div><span>Est. finish</span><b>${clock(st.etaFin)}</b></div>`}
+      ${ok(s.place_overall)?`<div><span>Place</span><b>${esc(s.place_overall)}</b></div>`:''}
     </div>
     ${s.not_moving>0?'<p class="note">Timing shows this runner as not moving.</p>':''}`;
   $('card').innerHTML=`<h2>${esc(r.name)}</h2><div class="tags">${r.race==='F'?'Marathon':'Half Marathon'} · Bib ${esc(r.bib)}</div>${body}
     <div class="actions"><button id="back">← Everyone</button><button id="zoom">Zoom to runner</button><a class="btn" href="${link}" target="_blank" rel="noopener">Official tracker</a><button id="share">Copy link</button><button id="rm">Remove</button></div>
-    ${st.started&&!st.fin?'<p class="note">Position between timing mats is estimated from average pace.</p>':''}`;
+    ${st.started&&!st.fin?'<p class="note">Position between timing mats is estimated from the official timing projection.</p>':''}`;
   $('back').onclick=()=>setFocus(null);
   $('rm').onclick=()=>removeRunner(r.id);
   $('zoom').onclick=()=>{const p=posOf(st);if(p)map.flyTo(p,15)};
