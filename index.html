@@ -221,7 +221,7 @@ function stateOf(r){
   const now=Date.now()/1000,proj=projection(s),pace=ok(s.cum_pace_sec_mile);
   const etaFin=ok(s.projected_tod)||(proj?proj[proj.length-1][1]:null);
   let est=dist;
-  if(!fin&&!(s.not_moving>0)&&s.tod&&now-s.tod<MAX_EST_SEC){
+  if(!fin&&s.tod&&now-s.tod<MAX_EST_SEC){
     if(proj)est=projDist(proj,now);
     else if(pace)est=dist+(now-s.tod)/pace;
     est=Math.max(dist,Math.min(tot-.05,est));
@@ -255,7 +255,7 @@ function subline(st){
   if(!st.started)return`Not started · ${st.r.race==='F'?'Full':'Half'} starts ${START[st.r.race]}`;
   const s=st.s;
   if(st.fin)return`Finished ${hms(ok(s.cum_time_seconds))}${st.pace?` · ${hms(st.pace)}/mi`:''}`;
-  return`${esc(s.name||'')} ${ago(s.tod)}${st.pace?` · ${hms(st.pace)}/mi`:''}${st.etaFin?` · finish ~${clock(st.etaFin)}`:''}`;
+  return`${esc(s.name||'')} ${ago(s.tod)}${s.not_moving>0?' · projected':''}${st.pace?` · ${hms(st.pace)}/mi`:''}${st.etaFin?` · finish ~${clock(st.etaFin)}`:''}`;
 }
 function renderList(states){
   const rows=states.filter(st=>matches(st.r)).sort((a,b)=>(b.fin-a.fin)||(a.fin&&b.fin?a.s.cum_time_seconds-b.s.cum_time_seconds:b.pct-a.pct)||a.r.name.localeCompare(b.r.name));
@@ -286,7 +286,7 @@ function renderCard(st){
       ${st.fin?'':`<div><span>Elapsed at mat</span><b>${hms(ok(s.cum_time_seconds))}</b></div><div><span>Est. finish</span><b>${clock(st.etaFin)}</b></div>`}
       ${ok(s.place_overall)?`<div><span>Place</span><b>${esc(s.place_overall)}</b></div>`:''}
     </div>
-    ${s.not_moving>0?'<p class="note">Timing shows this runner as not moving.</p>':''}`;
+    ${s.not_moving>0?'<p class="note">No recent timing mat reads, so this position is projected from expected pace.</p>':''}`;
   $('card').innerHTML=`<h2>${esc(r.name)}</h2><div class="tags">${r.race==='F'?'Marathon':'Half Marathon'} · Bib ${esc(r.bib)}</div>${body}
     <div class="actions"><button id="back">← Everyone</button><button id="zoom">Zoom to runner</button><a class="btn" href="${link}" target="_blank" rel="noopener">Official tracker</a><button id="share">Copy link</button><button id="rm">Remove</button></div>
     ${st.started&&!st.fin?'<p class="note">Position between timing mats is estimated from the official timing projection.</p>':''}`;
