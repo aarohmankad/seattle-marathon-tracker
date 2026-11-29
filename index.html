@@ -111,6 +111,10 @@ const hms=s=>{if(s==null||!isFinite(s)||s<0)return'–';s=Math.round(s);const h=
 const clock=t=>t?new Date(t*1000).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):'–';
 const ago=t=>{const m=Math.round((Date.now()/1000-t)/60);return m<1?'just now':m<60?m+' min ago':Math.floor(m/60)+'h '+m%60+'m ago'};
 
+const sel=fields=>({fields:fields.map(fieldPath=>({fieldPath}))});
+// Only the fields the page uses, so each refresh downloads far less.
+const SCORE_FIELDS=sel(['participant_id','name','cum_dist_miles','cum_time_seconds','cum_pace_sec_mile','tod','projected_tod','projection','place_overall','not_moving','lat','lon']);
+const PERSON_FIELDS=sel(['id','firstname','lastname','bib','race_event_id']);
 async function runQuery(parent,body){
   const r=await fetch(FS+parent+':runQuery',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({structuredQuery:body})});
   if(!r.ok)throw new Error('HTTP '+r.status);
@@ -122,7 +126,7 @@ const toRunner=d=>({name:`${d.firstname||''} ${d.lastname||''}`.trim()||'Bib '+d
 async function loadRunners(){
   if(!BIBS.length){RUNNERS=[];return}
   const chunks=[];for(let i=0;i<BIBS.length;i+=30)chunks.push(BIBS.slice(i,i+30));
-  const docs=(await Promise.all(chunks.map(c=>runQuery('/timing/participants',{from:[{collectionId:String(RACE_ID)}],where:{fieldFilter:{field:{fieldPath:'bib'},op:'IN',value:{arrayValue:{values:c.map(b=>({integerValue:String(b)}))}}}}})))).flat().filter(d=>EV_RACE[d.race_event_id]);
+  const docs=(await Promise.all(chunks.map(c=>runQuery('/timing/participants',{select:PERSON_FIELDS,from:[{collectionId:String(RACE_ID)}],where:{fieldFilter:{field:{fieldPath:'bib'},op:'IN',value:{arrayValue:{values:c.map(b=>({integerValue:String(b)}))}}}}})))).flat().filter(d=>EV_RACE[d.race_event_id]);
   const byBib=new Map(docs.map(d=>[Number(d.bib),toRunner(d)]));
   RUNNERS=BIBS.filter(b=>byBib.has(b)).map(b=>byBib.get(b));
   missing=BIBS.filter(b=>!byBib.has(b));
@@ -160,11 +164,14 @@ async function loadCourses(){
 let scores={},filter='all',query='',focusId=null,lastOk=0;
 async function loadScores(){
   if(DEMO){scores=demoScores();lastOk=Date.now();return}
-  const ids=RUNNERS.map(r=>r.id),chunks=[];for(let i=0;i<ids.length;i+=30)chunks.push(ids.slice(i,i+30));
-  const all=(await Promise.all(chunks.map(c=>runQuery('/timing/scores',{from:[{collectionId:'all'}],where:{compositeFilter:{op:'AND',filters:[
+  // Finished runners' results won't change, so keep what we have and stop asking for them.
+  const done=r=>{const s=scores[r.id];return!!s&&(s.name==='Finish'||(s.cum_dist_miles||0)>=TOTAL[r.race]-.01)};
+  const kept={};for(const r of RUNNERS)if(done(r))kept[r.id]=scores[r.id];
+  const ids=RUNNERS.filter(r=>!done(r)).map(r=>r.id),chunks=[];for(let i=0;i<ids.length;i+=30)chunks.push(ids.slice(i,i+30));
+  const all=(await Promise.all(chunks.map(c=>runQuery('/timing/scores',{select:SCORE_FIELDS,from:[{collectionId:'all'}],where:{compositeFilter:{op:'AND',filters:[
     {fieldFilter:{field:{fieldPath:'participant_id'},op:'IN',value:{arrayValue:{values:c.map(i=>({integerValue:String(i)}))}}}},
     {fieldFilter:{field:{fieldPath:'latest'},op:'EQUAL',value:{booleanValue:true}}}]}}})))).flat();
-  const next={};for(const d of all){const c=next[d.participant_id];if(!c||(d.cum_dist_miles||0)>(c.cum_dist_miles||0))next[d.participant_id]=d}
+  const next={...kept};for(const d of all){const c=next[d.participant_id];if(!c||(d.cum_dist_miles||0)>(c.cum_dist_miles||0))next[d.participant_id]=d}
   scores=next;lastOk=Date.now();
 }
 /* ---------- race-wide search (same query the official tracker uses) ---------- */
@@ -175,7 +182,7 @@ async function searchRace(term){
   const n=Number(s),f=(op,v)=>({fieldFilter:{field:{fieldPath:'s'},op,value:{stringValue:v}}});
   const where=!isNaN(n)?{fieldFilter:{field:{fieldPath:'bib'},op:'EQUAL',value:{integerValue:String(n)}}}
     :s.length===1?f('EQUAL',s):{compositeFilter:{op:'AND',filters:[f('GREATER_THAN_OR_EQUAL',s),f('LESS_THAN_OR_EQUAL',s+'\uf8ff')]}};
-  const docs=await runQuery('/timing/participants',{from:[{collectionId:String(RACE_ID)}],where,limit:25});
+  const docs=await runQuery('/timing/participants',{select:PERSON_FIELDS,from:[{collectionId:String(RACE_ID)}],where,limit:25});
   return docs.filter(d=>EV_RACE[d.race_event_id]).map(toRunner);
 }
 function scheduleSearch(){
@@ -322,6 +329,7 @@ addEventListener('hashchange',fromHash);
 addEventListener('resize',()=>map.invalidateSize());
 
 async function refresh(){
+  if(document.hidden&&lastOk)return;// paused in background tabs; refreshes as soon as the tab is visible again
   try{await loadScores()}catch(e){$('status').innerHTML='<span class="err">Couldn’t reach timing data, retrying…</span>';console.warn(e);return}
   render();
 }
