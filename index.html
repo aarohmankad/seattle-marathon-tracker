@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>FF Seattle Marathon Tracker</title>
+<meta name="description" content="Live map of our crew at the 2026 Seattle Marathon and Half">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<style>
+:root{--navy:#1f2a5c;--full:#0032cd;--half:#c9cc00;--done:#2f9e5b;--bg:#fff;--ink:#141a3a;--mute:#5d6488;--line:#e3e6f2;--sheet:46vh}
+@media(prefers-color-scheme:dark){:root{--bg:#141a36;--ink:#eef1ff;--mute:#a3abd6;--line:#2a3366}}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;font:15px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--bg)}
+#map{position:fixed;inset:0 0 var(--sheet) 0;z-index:0;transition:bottom .25s}
+body.collapsed{--sheet:132px}
+header{position:fixed;top:0;left:0;right:0;z-index:500;padding:calc(env(safe-area-inset-top) + 10px) 12px 10px;background:var(--navy);color:#fff;display:flex;align-items:center;gap:10px}
+header h1{font-size:16px;margin:0;line-height:1.15;flex:1}
+header small{display:block;font-weight:400;color:#c9cff0;font-size:12px}
+#sheet{position:fixed;left:0;right:0;bottom:0;height:var(--sheet);z-index:600;background:var(--bg);border-radius:16px 16px 0 0;box-shadow:0 -4px 20px rgba(0,0,0,.18);display:flex;flex-direction:column;transition:height .25s;padding-bottom:env(safe-area-inset-bottom)}
+.grab{border:0;background:none;width:100%;padding:8px 0 2px;cursor:pointer}
+.grab i{display:block;width:40px;height:5px;border-radius:3px;background:var(--line);margin:0 auto}
+.bar{display:flex;gap:6px;padding:4px 12px 8px;align-items:center;flex-wrap:wrap}
+.bar .sum{flex:1 1 100%;font-size:13px;color:var(--mute)}
+button,.btn{font:inherit;font-size:14px;border:1px solid var(--line);border-radius:999px;padding:6px 12px;min-height:34px;background:var(--bg);color:var(--ink);cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
+button.on{background:var(--navy);color:#fff;border-color:var(--navy)}
+input[type=search]{font:inherit;font-size:16px;flex:1;min-width:120px;border:1px solid var(--line);border-radius:999px;padding:5px 12px;background:var(--bg);color:var(--ink);height:34px}
+#list{overflow-y:auto;flex:1;padding:0 8px 12px;-webkit-overflow-scrolling:touch}
+.row{display:grid;grid-template-columns:auto 1fr auto;gap:0 10px;align-items:center;padding:8px 6px;border-bottom:1px solid var(--line);cursor:pointer}
+.row:hover{background:color-mix(in srgb,var(--line) 40%,transparent)}
+.dot{width:14px;height:14px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.25)}
+.dot.F{background:var(--full)}.dot.H{background:var(--half)}.dot.fin{background:var(--done)}.dot.ns{background:#bbb}
+.nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub{font-size:12.5px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mi{font-weight:700;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.mi small{font-weight:400;color:var(--mute)}
+.prog{grid-column:2/4;height:4px;background:var(--line);border-radius:2px;margin-top:5px;overflow:hidden}
+.prog i{display:block;height:100%;background:var(--full)}
+.row.H .prog i{background:var(--half)}.row.fin .prog i{background:var(--done)}
+/* focus card */
+#card{display:none;padding:2px 14px 14px;overflow-y:auto}
+body.focus #card{display:block}body.focus #list,body.focus .bar{display:none}
+#card h2{margin:4px 0 2px;font-size:20px;line-height:1.2}
+#card .tags{color:var(--mute);font-size:13px}
+.big{display:flex;align-items:baseline;gap:6px;margin:10px 0 6px;font-variant-numeric:tabular-nums}
+.big b{font-size:34px;line-height:1}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin:10px 0}
+.stats div{background:color-mix(in srgb,var(--line) 45%,transparent);border-radius:10px;padding:8px 10px}
+.stats span{display:block;font-size:12px;color:var(--mute)}
+.stats b{font-variant-numeric:tabular-nums;font-size:16px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.note{font-size:12px;color:var(--mute);margin-top:10px}
+/* map markers */
+.rm{width:18px;height:18px;border-radius:50%;border:2.5px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.45)}
+.rm.F{background:var(--full)}.rm.H{background:var(--half)}.rm.fin{background:var(--done)}
+.rm.sel{width:26px;height:26px;margin:-4px 0 0 -4px;animation:pulse 1.6s infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(31,42,92,.5)}70%{box-shadow:0 0 0 14px rgba(31,42,92,0)}100%{box-shadow:0 0 0 0 rgba(31,42,92,0)}}
+@media(prefers-reduced-motion:reduce){.rm.sel{animation:none}}
+.lbl{background:var(--navy);color:#fff;border:0;border-radius:6px;font-weight:600;font-size:12px;padding:2px 6px;box-shadow:none}
+.lbl::before{display:none}
+.leaflet-top{top:calc(env(safe-area-inset-top) + 60px)}
+.err{color:#d33}
+@media(min-width:900px){
+  :root{--sheet:0px}
+  #map{inset:0 380px 0 0}
+  #sheet{left:auto;top:0;width:380px;height:auto;border-radius:0;padding-top:64px}
+  .grab{display:none}
+  body.collapsed{--sheet:0px}
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>FF crew · Seattle Marathon &amp; Half<small id="status">Loading…</small></h1>
+</header>
+<div id="map"></div>
+<section id="sheet">
+  <button class="grab" id="grab" aria-label="Expand or collapse list"><i></i></button>
+  <div class="bar">
+    <div class="sum" id="sum"></div>
+    <button data-f="all" class="on">All</button><button data-f="F">Full</button><button data-f="H">Half</button>
+    <input type="search" id="q" placeholder="Find a runner" aria-label="Find a runner">
+  </div>
+  <div id="list"></div>
+  <div id="card"></div>
+</section>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script>
+{
+const RUNNERS=[["Yewen Xu","F",3746,9406697],["Anne Lyons","H",6761,9409073],["Julie Zhang-Vaughn","F",2727,9454839],["Jamie Watt","H",9898,9406231],["Emma Grunberg","H",7698,9453607],["Arya Mistry","H",6892,9454065],["Jeremy Greer","F",3823,9407499],["Jenn Hammed","H",6620,9408716],["Hannah Liu","F",3424,9407812],["Christine Emano","H",9939,9406027],["Alan Kidney","F",4267,9454583],["Eugenia Gutierrez Rodriguez","F",4496,9452916],["Manny Blits","F",4143,9404684],["John Dore","H",6902,9456143],["Teresa Dore","H",6901,9456144],["Jacob Hladky","F",4403,9408176],["Iris Buckingham","F",2726,9454840],["Tyler Rocha","F",2988,9455619],["Carly Contorno","H",10377,9510303],["Emma Jin","H",8243,9452430],["Ava Obenaus","F",2774,9405803],["Sibyl Knopp","H",11521,9408036],["Adrien Chaussabel","H",7821,9404379],["Lily Monsey","H",12253,9406853],["Iris Thompson","F",4257,9406185],["Ruo Zhu","F",2441,9406184],["Maria Cordomi Raset","F",1944,9455960],["Karly Tinsley","F",3430,9407810],["Olivia Tinsley","F",4450,9404313],["Danielle Hansen","H",9482,9408715],["Cassidy Robinhold","H",9755,9406776],["Teresa Yip","H",12293,9508419],["Steven Gomez","H",7411,9452969],["Arin Mauk","H",7835,9407013],["Will Gleason","H",10976,9453423],["William Wick","H",7191,9404419],["Phyllis Smith","H",6988,9453917],["Kenny Togunloju","H",7505,9405802],["Chris Angkico","H",6703,9453916],["Zion Steiner","F",2433,9406426],["Jiaying Lyu","H",7529,9404327],["Mint Laohajaratsang","H",7463,9405036],["Anthony Zhao","H",7170,9453966],["Bella Wang","H",7834,9407014],["Derek Kang","F",3312,9453883],["Tenney Davis","H",10414,9452434],["Timnit Bekele","F",3825,9453951],["Kai San Jose","F",4468,9456478],["Adit Sadiwala","H",10719,9408855],["Ethan Johnson","H",8472,9406804],["Uma Mahesh Oruganti","F",2846,9406358],["Sarah McCurdy","H",11907,9457269]].map(([name,race,bib,id])=>({name,race,bib,id}));
+const RACE_ID=168191, EVENT={F:173807,H:173808}, TOTAL={F:26.2,H:13.1}, START={H:'7:00 AM',F:'7:30 AM'};
+const FS='https://firestore.googleapis.com/v1/projects/store-9dec1/databases/(default)/documents';
+const DEMO=new URLSearchParams(location.search).has('demo');
+const MAX_EST_SEC=45*60;
+
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const val=v=>v==null?null:'integerValue' in v?Number(v.integerValue):'doubleValue' in v?v.doubleValue:'stringValue' in v?v.stringValue:'booleanValue' in v?v.booleanValue:'nullValue' in v?null:'arrayValue' in v?(v.arrayValue.values||[]).map(val):'mapValue' in v?Object.fromEntries(Object.entries(v.mapValue.fields||{}).map(([k,x])=>[k,val(x)])):'geoPointValue' in v?v.geoPointValue:v.timestampValue??null;
+const hms=s=>{if(s==null||!isFinite(s)||s<0)return'–';s=Math.round(s);const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return(h?h+':'+String(m).padStart(2,'0'):m)+':'+String(x).padStart(2,'0')};
+const clock=t=>t?new Date(t*1000).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):'–';
+const ago=t=>{const m=Math.round((Date.now()/1000-t)/60);return m<1?'just now':m<60?m+' min ago':Math.floor(m/60)+'h '+m%60+'m ago'};
+
+async function runQuery(parent,body){
+  const r=await fetch(FS+parent+':runQuery',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({structuredQuery:body})});
+  if(!r.ok)throw new Error('HTTP '+r.status);
+  return (await r.json()).filter(x=>x.document).map(x=>val({mapValue:x.document}));
+}
+
+/* ---------- map + course ---------- */
+const map=L.map('map',{zoomControl:true,attributionControl:true}).setView([47.62,-122.31],12);
+L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',{maxZoom:19,subdomains:'abcd',attribution:'&copy; OpenStreetMap contributors &copy; CARTO'}).addTo(map);
+const paths={};// race -> {pts:[[lat,lon]], cum:[miles], scale}
+const hav=(a,b)=>{const R=3958.8,t=Math.PI/180,dl=(b[0]-a[0])*t,dn=(b[1]-a[1])*t,x=Math.sin(dl/2)**2+Math.cos(a[0]*t)*Math.cos(b[0]*t)*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(x))};
+function pointAt(race,d){
+  const p=paths[race];if(!p)return null;
+  const target=d/p.scale,c=p.cum;if(target<=0)return p.pts[0];if(target>=c[c.length-1])return p.pts[p.pts.length-1];
+  let lo=0,hi=c.length-1;while(hi-lo>1){const m=(lo+hi)>>1;if(c[m]<target)lo=m;else hi=m}
+  const f=(target-c[lo])/((c[hi]-c[lo])||1),a=p.pts[lo],b=p.pts[hi];return[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f];
+}
+async function loadCourses(){
+  try{
+    const docs=await runQuery('/timing/setup',{from:[{collectionId:'paths'}],where:{fieldFilter:{field:{fieldPath:'race_id'},op:'EQUAL',value:{integerValue:String(RACE_ID)}}}});
+    const bounds=L.latLngBounds([]);
+    for(const race of ['F','H']){
+      const d=docs.find(x=>x.race_event_id===EVENT[race]);if(!d)continue;
+      const pts=d.points.map(p=>[p.lat,p.lon]),cum=[0];
+      for(let i=1;i<pts.length;i++)cum.push(cum[i-1]+hav(pts[i-1],pts[i]));
+      paths[race]={pts,cum,scale:(d.distance||TOTAL[race])/cum[cum.length-1]};
+      L.polyline(pts,{color:race==='F'?'#0032cd':'#c9cc00',weight:race==='F'?5:4,opacity:.75}).addTo(map);
+      pts.forEach(p=>bounds.extend(p));
+    }
+    paths.bounds=bounds;
+    if(bounds.isValid())map.fitBounds(bounds,{padding:[20,20]});
+  }catch(e){console.warn('courses',e)}
+}
+
+/* ---------- scores ---------- */
+let scores={},filter='all',query='',focusId=null,lastOk=0;
+async function loadScores(){
+  if(DEMO){scores=demoScores();lastOk=Date.now();return}
+  const ids=RUNNERS.map(r=>r.id),chunks=[];for(let i=0;i<ids.length;i+=30)chunks.push(ids.slice(i,i+30));
+  const all=(await Promise.all(chunks.map(c=>runQuery('/timing/scores',{from:[{collectionId:'all'}],where:{compositeFilter:{op:'AND',filters:[
+    {fieldFilter:{field:{fieldPath:'participant_id'},op:'IN',value:{arrayValue:{values:c.map(i=>({integerValue:String(i)}))}}}},
+    {fieldFilter:{field:{fieldPath:'latest'},op:'EQUAL',value:{booleanValue:true}}}]}}})))).flat();
+  const next={};for(const d of all){const c=next[d.participant_id];if(!c||(d.cum_dist_miles||0)>(c.cum_dist_miles||0))next[d.participant_id]=d}
+  scores=next;lastOk=Date.now();
+}
+function demoScores(){// preview mode: fake progress so the page can be tried before race day
+  const out={},now=Date.now()/1000;
+  RUNNERS.forEach((r,i)=>{if(i%9===4)return;const pace=480+((r.bib*37)%300),tot=TOTAL[r.race],start=now-3600*(1.2+(i%5)*.35);
+    const el=now-start,d=Math.min(tot,Math.floor(el/pace/1.5)*1.5);const fin=d>=tot;
+    out[r.id]={participant_id:r.id,cum_dist_miles:d,cum_time_seconds:fin?tot*pace:d*pace,cum_pace_sec_mile:pace,tod:start+d*pace,projected_tod:start+tot*pace,name:fin?'Finish':'Mile '+d.toFixed(1),place_overall:fin?100+i*13:-1,not_moving:0}});
+  return out;
+}
+
+/* ---------- derived state ---------- */
+function stateOf(r){
+  const s=scores[r.id],tot=TOTAL[r.race];
+  if(!s)return{r,s:null,dist:0,est:0,pct:0,fin:false,started:false};
+  const dist=Math.min(s.cum_dist_miles||0,tot),fin=s.name==='Finish'||dist>=tot-.01;
+  let est=dist;
+  if(!fin&&s.cum_pace_sec_mile>0&&s.tod&&!(s.not_moving>0)){const dt=Math.min(Math.max(0,Date.now()/1000-s.tod),MAX_EST_SEC);est=Math.min(tot-.05,dist+dt/s.cum_pace_sec_mile)}
+  if(fin)est=tot;
+  return{r,s,dist,est,pct:est/tot,fin,started:true};
+}
+const posOf=st=>{if(!st.started)return null;return pointAt(st.r.race,st.est)||(st.s.lat?[st.s.lat,st.s.lon]:null)};
+
+/* ---------- markers ---------- */
+const markers={};
+function syncMarkers(states){
+  for(const st of states){
+    const id=st.r.id,pos=posOf(st);let m=markers[id];
+    const visible=pos&&(focusId==null||focusId===id)&&matches(st.r);
+    if(!visible){if(m&&map.hasLayer(m))map.removeLayer(m);continue}
+    const cls=`rm ${st.fin?'fin':st.r.race}${focusId===id?' sel':''}`;
+    if(!m){
+      m=markers[id]=L.marker(pos,{icon:L.divIcon({className:'',html:`<div class="${cls}"></div>`,iconSize:[18,18],iconAnchor:[9,9]}),keyboard:true,title:st.r.name});
+      m.bindTooltip(esc(st.r.name.split(' ')[0]),{direction:'top',offset:[0,-10],className:'lbl'});
+      m.on('click',()=>setFocus(id));
+    }else{m.setLatLng(pos);m.setIcon(L.divIcon({className:'',html:`<div class="${cls}"></div>`,iconSize:[18,18],iconAnchor:[9,9]}))}
+    if(!map.hasLayer(m))m.addTo(map);
+    if(focusId===id)m.openTooltip();
+  }
+}
+
+/* ---------- list + card ---------- */
+const matches=r=>(filter==='all'||r.race===filter)&&(!query||r.name.toLowerCase().includes(query));
+function subline(st){
+  if(!st.started)return`Not started · ${st.r.race==='F'?'Full':'Half'} starts ${START[st.r.race]}`;
+  const s=st.s;
+  if(st.fin)return`Finished ${hms(s.cum_time_seconds)} · ${hms(s.cum_pace_sec_mile)}/mi`;
+  return`${esc(s.name||'')} ${ago(s.tod)} · ${hms(s.cum_pace_sec_mile)}/mi`;
+}
+function renderList(states){
+  const rows=states.filter(st=>matches(st.r)).sort((a,b)=>(b.fin-a.fin)||(a.fin&&b.fin?a.s.cum_time_seconds-b.s.cum_time_seconds:b.pct-a.pct)||a.r.name.localeCompare(b.r.name));
+  const started=states.filter(s=>s.started).length,done=states.filter(s=>s.fin).length;
+  $('sum').textContent=`${states.length} runners · ${started} on course or done · ${done} finished${DEMO?' · PREVIEW DATA':''}`;
+  $('list').innerHTML=rows.map(st=>`<div class="row ${st.r.race}${st.fin?' fin':''}" data-id="${st.r.id}" role="button" tabindex="0">
+    <span class="dot ${st.fin?'fin':st.started?st.r.race:'ns'}"></span>
+    <div><div class="nm">${esc(st.r.name)}</div><div class="sub">${subline(st)}</div></div>
+    <div class="mi">${st.est.toFixed(1)}<small>/${TOTAL[st.r.race]}</small></div>
+    <div class="prog"><i style="width:${(st.pct*100).toFixed(1)}%"></i></div></div>`).join('')||'<div class="sub" style="padding:12px">No runners match.</div>';
+}
+function renderCard(st){
+  const r=st.r,s=st.s,link='https://track.laurelt.com/?h=sea&sel='+r.id;
+  let body;
+  if(!st.started)body=`<p class="note" style="font-size:14px">No timing data yet. The ${r.race==='F'?'Full':'Half'} starts at ${START[r.race]} on Sun, Nov 29.</p>`;
+  else body=`<div class="big"><b>${st.est.toFixed(1)}</b><span>of ${TOTAL[r.race]} mi${st.fin||st.est===st.dist?'':' (est.)'}</span></div>
+    <div class="prog" style="grid-column:auto"><i style="width:${(st.pct*100).toFixed(1)}%;background:${st.fin?'var(--done)':r.race==='F'?'var(--full)':'var(--half)'}"></i></div>
+    <div class="stats">
+      ${st.fin?`<div><span>Finish time</span><b>${hms(s.cum_time_seconds)}</b></div>`:`<div><span>Last mat</span><b>${esc(s.name||'–')}</b></div><div><span>Seen</span><b>${clock(s.tod)}</b></div>`}
+      <div><span>Avg pace</span><b>${hms(s.cum_pace_sec_mile)}/mi</b></div>
+      ${st.fin?'':`<div><span>Elapsed at mat</span><b>${hms(s.cum_time_seconds)}</b></div><div><span>Est. finish</span><b>${clock(s.projected_tod)}</b></div>`}
+      ${s.place_overall>0?`<div><span>Place</span><b>${esc(s.place_overall)}</b></div>`:''}
+    </div>
+    ${s.not_moving>0?'<p class="note">Timing shows this runner as not moving.</p>':''}`;
+  $('card').innerHTML=`<h2>${esc(r.name)}</h2><div class="tags">${r.race==='F'?'Marathon':'Half Marathon'} · Bib ${esc(r.bib)}</div>${body}
+    <div class="actions"><button id="back">← Everyone</button><button id="zoom">Zoom to runner</button><a class="btn" href="${link}" target="_blank" rel="noopener">Official tracker</a><button id="share">Copy link</button></div>
+    ${st.started&&!st.fin?'<p class="note">Position between timing mats is estimated from average pace.</p>':''}`;
+  $('back').onclick=()=>setFocus(null);
+  $('zoom').onclick=()=>{const p=posOf(st);if(p)map.flyTo(p,15)};
+  $('share').onclick=async e=>{const u=location.origin+location.pathname+location.search+'#r'+r.id;try{await navigator.clipboard.writeText(u);e.target.textContent='Copied'}catch{e.target.textContent=u}};
+}
+
+let states=[];
+function render(){
+  states=RUNNERS.map(stateOf);
+  if(focusId!=null){const st=states.find(s=>s.r.id===focusId);if(st)renderCard(st)}else renderList(states);
+  syncMarkers(states);
+  $('status').innerHTML=lastOk?`Updated ${new Date(lastOk).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})} · auto-refreshing`:'Loading…';
+}
+function setFocus(id,fromHash){
+  focusId=id;document.body.classList.toggle('focus',id!=null);document.body.classList.remove('collapsed');
+  if(!fromHash)history.replaceState(null,'',id!=null?'#r'+id:location.pathname+location.search);
+  render();
+  if(id!=null){const st=states.find(s=>s.r.id===id),p=st&&posOf(st);if(p)map.flyTo(p,Math.max(map.getZoom(),15));}
+  else if(paths.bounds&&paths.bounds.isValid())map.flyToBounds(paths.bounds,{padding:[20,20]});
+}
+function fromHash(){const m=location.hash.match(/^#r(\d+)$/);const id=m&&RUNNERS.some(r=>r.id===+m[1])?+m[1]:null;if(id!==focusId)setFocus(id,true)}
+
+$('list').addEventListener('click',e=>{const row=e.target.closest('.row');if(row)setFocus(+row.dataset.id)});
+$('list').addEventListener('keydown',e=>{if(e.key==='Enter'){const row=e.target.closest('.row');if(row)setFocus(+row.dataset.id)}});
+document.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{filter=b.dataset.f;document.querySelectorAll('[data-f]').forEach(x=>x.classList.toggle('on',x===b));render()});
+$('q').addEventListener('input',e=>{query=e.target.value.trim().toLowerCase();render()});
+$('grab').onclick=()=>{document.body.classList.toggle('collapsed');setTimeout(()=>map.invalidateSize(),300)};
+addEventListener('hashchange',fromHash);
+addEventListener('resize',()=>map.invalidateSize());
+
+async function refresh(){
+  try{await loadScores()}catch(e){$('status').innerHTML='<span class="err">Couldn’t reach timing data, retrying…</span>';console.warn(e);return}
+  render();
+}
+(async()=>{
+  render();
+  await Promise.all([loadCourses(),refresh()]);
+  fromHash();render();
+  setInterval(refresh,30000);
+  setInterval(render,10000);// move estimated positions between fetches
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
+})();
+}
+</script>
+</body>
+</html>
