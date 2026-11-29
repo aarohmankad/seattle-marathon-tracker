@@ -256,8 +256,9 @@ function renderList(states){
   if(missing.length&&!query)$('list').innerHTML+=`<div class="sub pad">Not found in this race: bib ${missing.map(esc).join(', ')}</div>`;
   if(query){
     const res=searchRes.filter(x=>!RUNNERS.some(y=>y.id===x.id)&&(filter==='all'||x.race===filter));
-    $('list').innerHTML+=`<div class="sec">Everyone in the race</div>`+(searching?'<div class="sub pad">Searching…</div>':res.length?res.map(x=>`<div class="row" data-add="${x.id}" role="button" tabindex="0">
-      <span class="dot ns"></span><div><div class="nm">${esc(x.name)}</div><div class="sub">${x.race==='F'?'Marathon':'Half'} · Bib ${esc(x.bib)}</div></div><span class="addb">+ Add</span></div>`).join(''):'<div class="sub pad">No matches. Search by last name or bib number.</div>');
+    $('list').innerHTML+=`<div class="sec">Everyone in the race</div>`+(searching?'<div class="sub pad">Searching…</div>':res.length?res.map(x=>x.bib>0?`<div class="row" data-add="${x.id}" role="button" tabindex="0">
+      <span class="dot ns"></span><div><div class="nm">${esc(x.name)}</div><div class="sub">${x.race==='F'?'Marathon':'Half'} · Bib ${esc(x.bib)}</div></div><span class="addb">+ Add</span></div>`:`<div class="row" style="cursor:default">
+      <span class="dot ns"></span><div><div class="nm">${esc(x.name)}</div><div class="sub">${x.race==='F'?'Marathon':'Half'}</div></div><span class="sub">No bib yet</span></div>`).join(''):'<div class="sub pad">No matches. Search by last name or bib number.</div>');
   }
 }
 function renderCard(st){
