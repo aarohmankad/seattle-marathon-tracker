@@ -99,7 +99,7 @@ function writeUrl(){
   const q=[];if(TITLE)q.push('title='+encodeURIComponent(TITLE));if(BIBS.length)q.push('bibs='+BIBS.join(','));if(DEMO)q.push('demo');
   history.replaceState(null,'',location.pathname+(q.length?'?'+q.join('&'):'')+location.hash);
 }
-const RACE_ID=168191, EVENT={F:173807,H:173808}, TOTAL={F:26.2,H:13.1}, START={H:'7:00 AM',F:'7:30 AM'};
+const RACE_ID=168191, EVENT={F:173807,H:173808}, TOTAL={F:26.2,H:13.1}, START={F:'7:00 AM',H:'8:30 AM'},WAVES={F:'Waves start at 7:00, 7:05 and 7:10 AM',H:'Waves start every 5 minutes from 8:30 to 8:55 AM'};
 const FS='https://firestore.googleapis.com/v1/projects/store-9dec1/databases/(default)/documents';
 const DEMO=new URLSearchParams(location.search).has('demo');
 const MAX_EST_SEC=45*60;
@@ -264,7 +264,7 @@ function renderList(states){
 function renderCard(st){
   const r=st.r,s=st.s,link='https://track.laurelt.com/?h=sea&sel='+r.id;
   let body;
-  if(!st.started)body=`<p class="note" style="font-size:14px">No timing data yet. The ${r.race==='F'?'Full':'Half'} starts at ${START[r.race]} on Sun, Nov 29.</p>`;
+  if(!st.started)body=`<p class="note" style="font-size:14px">No timing data yet. The ${r.race==='F'?'Full':'Half'} starts at ${START[r.race]} on Sun, Nov 29. ${WAVES[r.race]}.</p>`;
   else body=`<div class="big"><b>${st.est.toFixed(1)}</b><span>of ${TOTAL[r.race]} mi${st.fin||st.est===st.dist?'':' (est.)'}</span></div>
     <div class="prog" style="grid-column:auto"><i style="width:${(st.pct*100).toFixed(1)}%;background:${st.fin?'var(--done)':r.race==='F'?'var(--full)':'var(--half)'}"></i></div>
     <div class="stats">
