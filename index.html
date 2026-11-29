@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>FF Seattle Marathon Tracker</title>
-<meta name="description" content="Live map of our crew at the 2026 Seattle Marathon and Half">
+<title>Seattle Marathon Tracker</title>
+<meta name="description" content="Live map of your runners at the 2026 Seattle Marathon and Half">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
 <style>
 :root{--navy:#1f2a5c;--full:#0032cd;--half:#c9cc00;--done:#2f9e5b;--bg:#fff;--ink:#141a3a;--mute:#5d6488;--line:#e3e6f2;--sheet:46vh}
@@ -74,7 +74,7 @@ body.focus #card{display:block}body.focus #list,body.focus .bar{display:none}
 </head>
 <body>
 <header>
-  <h1>FF crew · Seattle Marathon &amp; Half<small id="status">Loading…</small></h1>
+  <h1><span id="ttl">Seattle Marathon &amp; Half</span><small id="status">Loading…</small></h1>
 </header>
 <div id="map"></div>
 <section id="sheet">
@@ -90,12 +90,15 @@ body.focus #card{display:block}body.focus #list,body.focus .bar{display:none}
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
 <script>
 {
-const CREW=[["Yewen Xu","F",3746,9406697],["Anne Lyons","H",6761,9409073],["Julie Zhang-Vaughn","F",2727,9454839],["Jamie Watt","H",9898,9406231],["Emma Grunberg","H",7698,9453607],["Arya Mistry","H",6892,9454065],["Jeremy Greer","F",3823,9407499],["Jenn Hammed","H",6620,9408716],["Hannah Liu","F",3424,9407812],["Christine Emano","H",9939,9406027],["Alan Kidney","F",4267,9454583],["Eugenia Gutierrez Rodriguez","F",4496,9452916],["Manny Blits","F",4143,9404684],["John Dore","H",6902,9456143],["Teresa Dore","H",6901,9456144],["Jacob Hladky","F",4403,9408176],["Iris Buckingham","F",2726,9454840],["Tyler Rocha","F",2988,9455619],["Carly Contorno","H",10377,9510303],["Emma Jin","H",8243,9452430],["Ava Obenaus","F",2774,9405803],["Sibyl Knopp","H",11521,9408036],["Adrien Chaussabel","H",7821,9404379],["Lily Monsey","H",12253,9406853],["Iris Thompson","F",4257,9406185],["Ruo Zhu","F",2441,9406184],["Maria Cordomi Raset","F",1944,9455960],["Karly Tinsley","F",3430,9407810],["Olivia Tinsley","F",4450,9404313],["Danielle Hansen","H",9482,9408715],["Cassidy Robinhold","H",9755,9406776],["Teresa Yip","H",12293,9508419],["Steven Gomez","H",7411,9452969],["Arin Mauk","H",7835,9407013],["Will Gleason","H",10976,9453423],["William Wick","H",7191,9404419],["Phyllis Smith","H",6988,9453917],["Kenny Togunloju","H",7505,9405802],["Chris Angkico","H",6703,9453916],["Zion Steiner","F",2433,9406426],["Jiaying Lyu","H",7529,9404327],["Mint Laohajaratsang","H",7463,9405036],["Anthony Zhao","H",7170,9453966],["Bella Wang","H",7834,9407014],["Derek Kang","F",3312,9453883],["Tenney Davis","H",10414,9452434],["Timnit Bekele","F",3825,9453951],["Kai San Jose","F",4468,9456478],["Adit Sadiwala","H",10719,9408855],["Ethan Johnson","H",8472,9406804],["Uma Mahesh Oruganti","F",2846,9406358],["Sarah McCurdy","H",11907,9457269]].map(([name,race,bib,id])=>({name,race,bib,id}));
 const EV_RACE={173807:'F',173808:'H'};
-let extras=[];try{extras=JSON.parse(localStorage.getItem('ff-extra')||'[]')}catch{}
-let RUNNERS=[];
-const rebuild=()=>{RUNNERS=[...CREW,...extras.filter(e=>!CREW.some(c=>c.id===e.id)).map(e=>({...e,extra:true}))]};rebuild();
-const saveExtras=()=>{try{localStorage.setItem('ff-extra',JSON.stringify(extras))}catch{}};
+const PARAMS=new URLSearchParams(location.search);
+const TITLE=(PARAMS.get('title')||'').trim();
+let BIBS=[...new Set((PARAMS.get('bibs')||'').split(/[^0-9]+/).map(Number).filter(n=>n>0))];
+let RUNNERS=[],missing=[];
+function writeUrl(){
+  const q=[];if(TITLE)q.push('title='+encodeURIComponent(TITLE));if(BIBS.length)q.push('bibs='+BIBS.join(','));if(DEMO)q.push('demo');
+  history.replaceState(null,'',location.pathname+(q.length?'?'+q.join('&'):'')+location.hash);
+}
 const RACE_ID=168191, EVENT={F:173807,H:173808}, TOTAL={F:26.2,H:13.1}, START={H:'7:00 AM',F:'7:30 AM'};
 const FS='https://firestore.googleapis.com/v1/projects/store-9dec1/databases/(default)/documents';
 const DEMO=new URLSearchParams(location.search).has('demo');
@@ -112,6 +115,17 @@ async function runQuery(parent,body){
   const r=await fetch(FS+parent+':runQuery',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({structuredQuery:body})});
   if(!r.ok)throw new Error('HTTP '+r.status);
   return (await r.json()).filter(x=>x.document).map(x=>val({mapValue:x.document}));
+}
+
+/* ---------- runners from ?bibs= ---------- */
+const toRunner=d=>({name:`${d.firstname||''} ${d.lastname||''}`.trim()||'Bib '+d.bib,race:EV_RACE[d.race_event_id],bib:Number(d.bib),id:Number(d.id)});
+async function loadRunners(){
+  if(!BIBS.length){RUNNERS=[];return}
+  const chunks=[];for(let i=0;i<BIBS.length;i+=30)chunks.push(BIBS.slice(i,i+30));
+  const docs=(await Promise.all(chunks.map(c=>runQuery('/timing/participants',{from:[{collectionId:String(RACE_ID)}],where:{fieldFilter:{field:{fieldPath:'bib'},op:'IN',value:{arrayValue:{values:c.map(b=>({integerValue:String(b)}))}}}}})))).flat().filter(d=>EV_RACE[d.race_event_id]);
+  const byBib=new Map(docs.map(d=>[Number(d.bib),toRunner(d)]));
+  RUNNERS=BIBS.filter(b=>byBib.has(b)).map(b=>byBib.get(b));
+  missing=BIBS.filter(b=>!byBib.has(b));
 }
 
 /* ---------- map + course ---------- */
@@ -162,7 +176,7 @@ async function searchRace(term){
   const where=!isNaN(n)?{fieldFilter:{field:{fieldPath:'bib'},op:'EQUAL',value:{integerValue:String(n)}}}
     :s.length===1?f('EQUAL',s):{compositeFilter:{op:'AND',filters:[f('GREATER_THAN_OR_EQUAL',s),f('LESS_THAN_OR_EQUAL',s+'\uf8ff')]}};
   const docs=await runQuery('/timing/participants',{from:[{collectionId:String(RACE_ID)}],where,limit:25});
-  return docs.filter(d=>EV_RACE[d.race_event_id]).map(d=>({name:`${d.firstname||''} ${d.lastname||''}`.trim(),race:EV_RACE[d.race_event_id],bib:d.bib,id:Number(d.id)}));
+  return docs.filter(d=>EV_RACE[d.race_event_id]).map(toRunner);
 }
 function scheduleSearch(){
   clearTimeout(searchTimer);const seq=++searchSeq,term=query;
@@ -175,12 +189,12 @@ function scheduleSearch(){
 }
 function addRunner(id){
   const r=searchRes.find(x=>x.id===id);if(!r)return;
-  if(!extras.some(e=>e.id===id)){extras.push({name:r.name,race:r.race,bib:r.bib,id:r.id});saveExtras();rebuild()}
+  if(!RUNNERS.some(e=>e.id===id)){RUNNERS.push(r);BIBS.push(r.bib);writeUrl()}
   query='';$('q').value='';searchRes=[];
   refresh().then(()=>setFocus(id));
 }
 function removeRunner(id){
-  extras=extras.filter(e=>e.id!==id);saveExtras();rebuild();
+  const r=RUNNERS.find(e=>e.id===id);RUNNERS=RUNNERS.filter(e=>e.id!==id);if(r){BIBS=BIBS.filter(b=>b!==r.bib);writeUrl()}
   if(markers[id]){map.removeLayer(markers[id]);delete markers[id]}
   setFocus(null);
 }
@@ -233,12 +247,13 @@ function subline(st){
 function renderList(states){
   const rows=states.filter(st=>matches(st.r)).sort((a,b)=>(b.fin-a.fin)||(a.fin&&b.fin?a.s.cum_time_seconds-b.s.cum_time_seconds:b.pct-a.pct)||a.r.name.localeCompare(b.r.name));
   const started=states.filter(s=>s.started).length,done=states.filter(s=>s.fin).length;
-  $('sum').textContent=`${states.length} runners · ${started} on course or done · ${done} finished${DEMO?' · PREVIEW DATA':''}`;
+  $('sum').textContent=`${states.length} runner${states.length===1?'':'s'} · ${started} on course or done · ${done} finished${DEMO?' · PREVIEW DATA':''}`;
   $('list').innerHTML=rows.map(st=>`<div class="row ${st.r.race}${st.fin?' fin':''}" data-id="${st.r.id}" role="button" tabindex="0">
     <span class="dot ${st.fin?'fin':st.started?st.r.race:'ns'}"></span>
-    <div><div class="nm">${esc(st.r.name)}${st.r.extra?'<span class="added">added</span>':''}</div><div class="sub">${subline(st)}</div></div>
+    <div><div class="nm">${esc(st.r.name)}</div><div class="sub">${subline(st)}</div></div>
     <div class="mi">${st.est.toFixed(1)}<small>/${TOTAL[st.r.race]}</small></div>
-    <div class="prog"><i style="width:${(st.pct*100).toFixed(1)}%"></i></div></div>`).join('')||(query?'':'<div class="sub pad">No runners match.</div>');
+    <div class="prog"><i style="width:${(st.pct*100).toFixed(1)}%"></i></div></div>`).join('')||(query?'':RUNNERS.length?'<div class="sub pad">No runners match.</div>':'<div class="sub pad">No runners yet. Search by last name or bib number above to add people. Each one you add goes into this page’s link, so you can share it.</div>');
+  if(missing.length&&!query)$('list').innerHTML+=`<div class="sub pad">Not found in this race: bib ${missing.map(esc).join(', ')}</div>`;
   if(query){
     const res=searchRes.filter(x=>!RUNNERS.some(y=>y.id===x.id)&&(filter==='all'||x.race===filter));
     $('list').innerHTML+=`<div class="sec">Everyone in the race</div>`+(searching?'<div class="sub pad">Searching…</div>':res.length?res.map(x=>`<div class="row" data-add="${x.id}" role="button" tabindex="0">
@@ -259,10 +274,10 @@ function renderCard(st){
     </div>
     ${s.not_moving>0?'<p class="note">Timing shows this runner as not moving.</p>':''}`;
   $('card').innerHTML=`<h2>${esc(r.name)}</h2><div class="tags">${r.race==='F'?'Marathon':'Half Marathon'} · Bib ${esc(r.bib)}</div>${body}
-    <div class="actions"><button id="back">← Everyone</button><button id="zoom">Zoom to runner</button><a class="btn" href="${link}" target="_blank" rel="noopener">Official tracker</a><button id="share">Copy link</button>${r.extra?'<button id="rm">Remove from map</button>':''}</div>
+    <div class="actions"><button id="back">← Everyone</button><button id="zoom">Zoom to runner</button><a class="btn" href="${link}" target="_blank" rel="noopener">Official tracker</a><button id="share">Copy link</button><button id="rm">Remove</button></div>
     ${st.started&&!st.fin?'<p class="note">Position between timing mats is estimated from average pace.</p>':''}`;
   $('back').onclick=()=>setFocus(null);
-  if(r.extra)$('rm').onclick=()=>removeRunner(r.id);
+  $('rm').onclick=()=>removeRunner(r.id);
   $('zoom').onclick=()=>{const p=posOf(st);if(p)map.flyTo(p,15)};
   $('share').onclick=async e=>{const u=location.origin+location.pathname+location.search+'#r'+r.id;try{await navigator.clipboard.writeText(u);e.target.textContent='Copied'}catch{e.target.textContent=u}};
 }
@@ -297,8 +312,11 @@ async function refresh(){
   render();
 }
 (async()=>{
+  if(TITLE){$('ttl').textContent=TITLE+' · Seattle Marathon & Half';document.title=TITLE+' · Seattle Marathon Tracker'}
   render();
-  await Promise.all([loadCourses(),refresh()]);
+  const courses=loadCourses();
+  try{await loadRunners()}catch(e){console.warn(e);$('status').innerHTML='<span class="err">Couldn’t load runners, try reloading</span>'}
+  await Promise.all([courses,refresh()]);
   fromHash();render();
   setInterval(refresh,30000);
   setInterval(render,10000);// move estimated positions between fetches
